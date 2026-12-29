@@ -157,13 +157,32 @@ test("expired access refresh replays a profile update and multipart document exa
   page,
 }) => {
   await login(page, "student1@studyease.local");
-  const profile = await (await page.request.get("/api/backend/auth/me")).json();
+  const profileResponse = await page.request.get("/api/backend/auth/me");
+  expect(
+    profileResponse.ok(),
+    `Profile GET returned HTTP ${profileResponse.status()}`,
+  ).toBe(true);
+  const profile = await profileResponse.json();
   // Drop only short-lived access: refresh remains in the browser cookie jar.
   await page.context().clearCookies({ name: "se_access" });
+  const expiredCookies = await page.context().cookies();
+  expect(
+    expiredCookies.some((cookie) => cookie.name === "se_refresh"),
+    "Refresh cookie must survive access-cookie removal",
+  ).toBe(true);
+  expect(
+    expiredCookies.some((cookie) => cookie.name === "se_access"),
+    "Access cookie must be absent before replay",
+  ).toBe(false);
   const change = await page.request.patch("/api/backend/auth/me", {
     data: { full_name: "QA Updated Learner" },
   });
-  expect(change.ok()).toBe(true);
+  // Log only the status and presence of retry metadata, not response bodies,
+  // cookie values, or credentials. A transient 429/503 is distinct from 401.
+  expect(
+    change.ok(),
+    `Expired-access PATCH returned HTTP ${change.status()} (Retry-After present: ${Boolean(change.headers()["retry-after"])})`,
+  ).toBe(true);
   expect((await change.json()).full_name).toBe("QA Updated Learner");
   const restored = await page.request.patch("/api/backend/auth/me", {
     data: { full_name: profile.full_name },
