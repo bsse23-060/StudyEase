@@ -196,6 +196,83 @@ describe("BFF request body replay", () => {
     expect(response.cookies.getAll()).toEqual([]);
   });
 
+  it("does not retry a refresh exchange whose response was lost", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 401 }))
+      .mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await GET(
+      new NextRequest("http://localhost/api/backend/auth/me"),
+      context,
+    );
+    expect(response.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(response.cookies.getAll()).toEqual([]);
+  });
+
+  it("returns 503 for a read transport failure without rotating or clearing cookies", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await GET(
+      new NextRequest("http://localhost/api/backend/auth/me"),
+      context,
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      detail: "The API is temporarily unavailable. Please retry.",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(response.cookies.getAll()).toEqual([]);
+  });
+
+  it("does not replay an uncertain mutation on transport failure", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await PATCH(
+      new NextRequest("http://localhost/api/backend/auth/me", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ full_name: "Updated learner" }),
+      }),
+      context,
+    );
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      detail:
+        "The API did not return a response. Check whether the change was saved before retrying.",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(response.cookies.getAll()).toEqual([]);
+  });
+
+  it("preserves already rotated cookies if the authorized mutation loses its response", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response("{}", { status: 401 }))
+      .mockResolvedValueOnce(
+        Response.json({ access: "new-access", refresh: "new-refresh" }),
+      )
+      .mockRejectedValueOnce(new TypeError("fetch failed"));
+    vi.stubGlobal("fetch", fetchMock);
+    const response = await PATCH(
+      new NextRequest("http://localhost/api/backend/auth/me", {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ full_name: "Updated learner" }),
+      }),
+      context,
+    );
+    expect(response.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(response.cookies.get("se_access")?.value).toBe("new-access");
+    expect(response.cookies.get("se_refresh")?.value).toBe("new-refresh");
+  });
+
   it("rejects oversized bytes without a content-length before calling upstream", async () => {
     vi.stubEnv("BFF_MAX_REQUEST_BYTES", "5");
     const fetchMock = vi.fn();

@@ -130,13 +130,28 @@ async function forward(
   headers.delete("content-length");
   if (access) headers.set("Authorization", `Bearer ${access}`);
   const upstreamPath = path.endsWith("/") ? path : `${path}/`;
-  return fetch(`${base()}/${upstreamPath}${request.nextUrl.search}`, {
-    method: request.method,
-    headers,
-    body,
-    cache: "no-store",
-    redirect: "manual",
-  });
+  try {
+    return await fetch(`${base()}/${upstreamPath}${request.nextUrl.search}`, {
+      method: request.method,
+      headers,
+      body,
+      cache: "no-store",
+      redirect: "manual",
+    });
+  } catch {
+    // The API may have received a mutation before the socket closed. Never
+    // retry a transport error automatically or imply that nothing was saved.
+    // A response also lets the handler persist an already-rotated session.
+    const readOnly = ["GET", "HEAD"].includes(request.method);
+    return Response.json(
+      {
+        detail: readOnly
+          ? "The API is temporarily unavailable. Please retry."
+          : "The API did not return a response. Check whether the change was saved before retrying.",
+      },
+      { status: 503 },
+    );
+  }
 }
 async function handler(
   request: NextRequest,
