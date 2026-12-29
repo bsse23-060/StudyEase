@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 from urllib.request import ProxyHandler, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,37 @@ def wait_for_http(process, url, timeout=90):
     raise RuntimeError(f"Server did not become ready: {url}")
 
 
+def demo_environment(data, api_port):
+    """Build isolated demo settings, regardless of exported production defaults."""
+    return {
+        **os.environ,
+        "DJANGO_ENV": "development",
+        "DJANGO_SETTINGS_MODULE": "config.settings.development",
+        "DJANGO_DEBUG": "true",
+        "DJANGO_SECRET_KEY": secrets.token_urlsafe(48),
+        "DJANGO_ALLOWED_HOSTS": "localhost,127.0.0.1",
+        "DATABASE_URL": "sqlite:///" + quote((data / "demo.sqlite3").as_posix(), safe="/:"),
+        "DJANGO_MEDIA_ROOT": str(data / "media"),
+        "CELERY_TASK_ALWAYS_EAGER": "true",
+        "CELERY_BROKER_URL": "memory://",
+        "CELERY_RESULT_BACKEND": "cache+memory://",
+        "CACHE_URL": "",
+        "HEALTH_REQUIRE_REDIS": "false",
+        "AWS_STORAGE_BUCKET_NAME": "",
+        "RAG_EMBEDDING_PROVIDER": "fake",
+        "RAG_LANGUAGE_MODEL_PROVIDER": "fake",
+        "RAG_VECTOR_BACKEND": "database",
+        "RAG_VECTOR_DIMENSIONS": "64",
+        "MALWARE_SCANNER": "fake",
+        "OPENAI_API_KEY": "",
+        "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
+        "SENTRY_DSN": "",
+        "DJANGO_API_BASE_URL": f"http://{HOST}:{api_port}/api/v1",
+        "AUTH_COOKIE_SECURE": "false",
+        "NEXT_TELEMETRY_DISABLED": "1",
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--api-port", type=int, default=8000)
@@ -64,30 +96,7 @@ def main():
     # cloud services when running this synthetic local demo.
     data = ROOT / "data" / "local-demo"
     data.mkdir(parents=True, exist_ok=True)
-    env = {
-        **os.environ,
-        "DJANGO_ENV": "development",
-        "DJANGO_DEBUG": "true",
-        "DJANGO_SECRET_KEY": secrets.token_urlsafe(48),
-        "DJANGO_ALLOWED_HOSTS": "localhost,127.0.0.1",
-        "DATABASE_URL": f"sqlite:///{(data / 'demo.sqlite3').as_posix()}",
-        "DJANGO_MEDIA_ROOT": str(data / "media"),
-        "CELERY_TASK_ALWAYS_EAGER": "true",
-        "CACHE_URL": "",
-        "HEALTH_REQUIRE_REDIS": "false",
-        "AWS_STORAGE_BUCKET_NAME": "",
-        "RAG_EMBEDDING_PROVIDER": "fake",
-        "RAG_LANGUAGE_MODEL_PROVIDER": "fake",
-        "RAG_VECTOR_BACKEND": "database",
-        "RAG_VECTOR_DIMENSIONS": "64",
-        "MALWARE_SCANNER": "fake",
-        "OPENAI_API_KEY": "",
-        "EMAIL_BACKEND": "django.core.mail.backends.console.EmailBackend",
-        "SENTRY_DSN": "",
-        "DJANGO_API_BASE_URL": f"http://{HOST}:{args.api_port}/api/v1",
-        "AUTH_COOKIE_SECURE": "false",
-        "NEXT_TELEMETRY_DISABLED": "1",
-    }
+    env = demo_environment(data, args.api_port)
     for command in ("migrate", "seed_demo"):
         subprocess.run(
             [sys.executable, "manage.py", command],
