@@ -9,7 +9,33 @@ async function login(page: import("@playwright/test").Page, email: string) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in" }).click();
+  const submit = async () => {
+    const [response] = await Promise.all([
+      page.waitForResponse(
+        (r) =>
+          new URL(r.url()).pathname === "/api/auth/login" &&
+          r.request().method() === "POST",
+      ),
+      page.getByRole("button", { name: "Sign in" }).click(),
+    ]);
+    return response;
+  };
+  let response = await submit();
+  // The isolated suite shares one client IP. Respect the real default 10/min
+  // auth window rather than disabling it or retrying unrelated login errors.
+  if (response.status() === 429) {
+    const seconds = Number(response.headers()["retry-after"] ?? 60);
+    expect(Number.isFinite(seconds) && seconds >= 0 && seconds <= 60).toBe(
+      true,
+    );
+    const waitMs = (seconds + 1) * 1000;
+    test.setTimeout(test.info().timeout + waitMs);
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    response = await submit();
+  }
+  expect(response.ok(), `Sign-in returned HTTP ${response.status()}`).toBe(
+    true,
+  );
   await expect
     .poll(async () =>
       (await page.context().cookies()).some(
