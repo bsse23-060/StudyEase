@@ -13,14 +13,18 @@ import {
   inputClass,
   useToast,
 } from "@/components/ui";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { FlashcardReview } from "@/components/flashcard-review";
 export default function Flashcards() {
   const qc = useQueryClient(),
     toast = useToast();
   const [name, setName] = useState(""),
     [search, setSearch] = useState(""),
     [selected, setSelected] = useState<number | null>(null),
-    [reviewing, setReviewing] = useState<Deck | null>(null);
+    [reviewing, setReviewing] = useState<{
+      deck: Deck;
+      session: string;
+    } | null>(null);
   const q = useQuery({
     queryKey: ["decks"],
     queryFn: () => list<Deck>(endpoints.decks),
@@ -72,11 +76,13 @@ export default function Flashcards() {
         </Button>
       </form>
       {reviewing ? (
-        <Review
-          deck={reviewing}
+        <FlashcardReview
+          deck={reviewing.deck}
+          session={reviewing.session}
           done={() => {
             setReviewing(null);
             qc.invalidateQueries({ queryKey: ["decks"] });
+            qc.invalidateQueries({ queryKey: ["cards", selected] });
           }}
         />
       ) : q.isLoading ? (
@@ -107,7 +113,10 @@ export default function Flashcards() {
                 className="mt-4 w-full"
                 variant="secondary"
                 onClick={() =>
-                  setReviewing(q.data!.results.find((d) => d.id === selected)!)
+                  setReviewing({
+                    deck: q.data!.results.find((d) => d.id === selected)!,
+                    session: crypto.randomUUID(),
+                  })
                 }
               >
                 Review due
@@ -117,6 +126,7 @@ export default function Flashcards() {
           <section>
             {selected ? (
               <CardManager
+                key={selected}
                 deck={selected}
                 search={search}
                 setSearch={setSearch}
@@ -285,104 +295,5 @@ function CardManager({
         busy={del.isPending}
       />
     </>
-  );
-}
-function Review({ deck, done }: { deck: Deck; done: () => void }) {
-  const due = useQuery({
-    queryKey: ["due", deck.id],
-    queryFn: () => api<Flashcard[]>(`${detail(endpoints.decks, deck.id)}due/`),
-  });
-  const [index, setIndex] = useState(0),
-    [revealed, setRevealed] = useState(false),
-    [selectedRating, setSelectedRating] = useState<number | null>(null);
-  const card = due.data?.[index];
-  const review = useMutation({
-    mutationFn: (quality: number) =>
-      api(`${detail(endpoints.decks, deck.id)}cards/${card!.id}/review/`, {
-        method: "POST",
-        ...json({ quality, idempotency_key: crypto.randomUUID() }),
-      }),
-    onSuccess: () => {
-      setIndex((i) => i + 1);
-      setRevealed(false);
-      setSelectedRating(null);
-    },
-  });
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement
-      )
-        return;
-      if (e.code === "Space") {
-        e.preventDefault();
-        setRevealed(true);
-      }
-      if (revealed && /^[0-5]$/.test(e.key)) {
-        const n = Number(e.key);
-        setSelectedRating(n);
-        review.mutate(n);
-      }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, [revealed, review]);
-  if (due.isLoading) return <Skeleton />;
-  if (!card)
-    return (
-      <Empty
-        title="Review complete"
-        body="No more cards are due right now."
-        action={<Button onClick={done}>Back to decks</Button>}
-      />
-    );
-  return (
-    <section className="card mx-auto max-w-2xl p-7 text-center">
-      <p className="text-sm font-bold text-emerald-800">
-        Card {index + 1} of {due.data?.length}
-      </p>
-      <h2 className="mt-8 text-2xl font-black">{card.question}</h2>
-      {revealed ? (
-        <>
-          <div className="prose-safe mt-8 rounded-xl bg-slate-50 p-5">
-            {card.answer}
-          </div>
-          <p id="rating-help" className="mt-6 text-sm text-slate-600">
-            Keyboard 0–5 · 0–2 forgot · 3 difficult · 4 good · 5 effortless
-          </p>
-          <div
-            aria-describedby="rating-help"
-            aria-label="Review quality"
-            className="mt-3 flex flex-wrap justify-center gap-2"
-          >
-            {[0, 1, 2, 3, 4, 5].map((n) => (
-              <Button
-                variant={n < 3 ? "secondary" : "primary"}
-                disabled={review.isPending}
-                aria-pressed={selectedRating === n}
-                key={n}
-                onClick={() => {
-                  setSelectedRating(n);
-                  review.mutate(n);
-                }}
-              >
-                {n}
-              </Button>
-            ))}
-          </div>
-          {review.isError && (
-            <p role="alert" className="mt-3 text-red-700">
-              {review.error.message} Your rating {selectedRating} is still
-              selected; try again.
-            </p>
-          )}
-        </>
-      ) : (
-        <Button className="mt-8" onClick={() => setRevealed(true)}>
-          Reveal answer <span className="sr-only">(Space)</span>
-        </Button>
-      )}
-    </section>
   );
 }

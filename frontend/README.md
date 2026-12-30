@@ -71,3 +71,13 @@ The browser and Django do not communicate cross-origin, so development does not 
 - Upload transfer progress is measurable; extraction and embedding correctly remain stage-based rather than fake percentages.
 - Conversation history loads in 30-message pages; client virtualization is unnecessary at this page size.
 - Dark mode was intentionally deferred to keep focus and contrast treatment consistent.
+
+### Learner flashcard review
+
+Select a deck and choose **Review due** to start a session from a snapshot of
+its due cards. Reveal each answer, then press a rating button or type 0–5.
+Ratings 0–2 go on the recap's practice-again list; 3–5 count as remembered.
+Finish early to see your progress without grading untouched cards. The recap
+lasts for the current session, not across reloads. Review history and the next
+due date are saved by the LMS. If a save cannot be confirmed, retry the SAME
+rating: the same request key is reused, so a lost reply won't grade it twice.
