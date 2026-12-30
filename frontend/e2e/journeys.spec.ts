@@ -5,6 +5,19 @@ const apiPath = (path: string) =>
   process.env.PLAYWRIGHT_API_BASE_URL
     ? new URL(path, process.env.PLAYWRIGHT_API_BASE_URL).toString()
     : path;
+// One worker shares one backend IP; maintain a test-only record of its
+// successful sign-ins. The forced-refresh journey needs several additional
+// token requests, which cannot safely be replayed if a mutation is ambiguous.
+const signInTimes: number[] = [];
+async function reserveRefreshWindow() {
+  const now = Date.now();
+  const recent = signInTimes.filter((at) => now - at < 60_000);
+  if (recent.length < 4) return;
+  // Reserve a fresh default per-minute window once, only in a busy suite.
+  const delay = 61_000 - (now - recent[recent.length - 1]!);
+  test.setTimeout(test.info().timeout + delay);
+  await new Promise((resolve) => setTimeout(resolve, delay));
+}
 async function login(page: import("@playwright/test").Page, email: string) {
   await page.goto("/login");
   await page.getByLabel("Email").fill(email);
@@ -36,6 +49,7 @@ async function login(page: import("@playwright/test").Page, email: string) {
   expect(response.ok(), `Sign-in returned HTTP ${response.status()}`).toBe(
     true,
   );
+  signInTimes.push(Date.now());
   await expect
     .poll(async () =>
       (await page.context().cookies()).some(
@@ -182,6 +196,7 @@ test("instructor completion builders have no serious accessibility violations", 
 test("expired access refresh replays a profile update and multipart document exactly", async ({
   page,
 }) => {
+  await reserveRefreshWindow();
   await login(page, "student1@studyease.local");
   const profileResponse = await page.request.get("/api/backend/auth/me");
   expect(
